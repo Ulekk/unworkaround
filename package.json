@@ -3,11 +3,29 @@
   "version": "0.1.0",
   "description": "Find workarounds in your code that you can delete, because the upstream bug is fixed in the version you already have.",
   "type": "module",
-  "bin": { "unworkaround": "bin/unworkaround.js" },
-  "files": ["bin", "src"],
-  "scripts": { "test": "node --test" },
-  "engines": { "node": ">=20" },
-  "keywords": ["workaround", "technical-debt", "github-issues", "dependencies", "cli"],
-  "repository": "github:Ulekk/unworkaround",
+  "bin": {
+    "unworkaround": "bin/unworkaround.js"
+  },
+  "files": [
+    "bin",
+    "src"
+  ],
+  "scripts": {
+    "test": "node --test"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "keywords": [
+    "workaround",
+    "technical-debt",
+    "github-issues",
+    "dependencies",
+    "cli"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ulekk/unworkaround.git"
+  },
   "license": "MIT"
 }

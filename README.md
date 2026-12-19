@@ -23,8 +23,7 @@ It only reads your code and never changes it.
 Requires Node.js 20 or newer, and an npm project with its dependencies installed.
 
 ```sh
-git clone https://github.com/Ulekk/unworkaround.git
-node unworkaround/bin/unworkaround.js path/to/your/project
+npx unworkaround path/to/your/project
 ```
 
 | Option | Effect |
