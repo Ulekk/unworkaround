@@ -5,7 +5,8 @@ import { extname, join } from 'node:path';
 const EXTENSIONS = new Set(
   '.js .mjs .cjs .jsx .ts .mts .cts .tsx .vue .svelte .astro .css .scss .less .html .yml .yaml .sh'.split(' '),
 );
-const SKIPPED_DIRS = new Set(['node_modules', '.git', 'dist', 'build', 'coverage']);
+const SKIPPED_DIRS = new Set(['node_modules', '.git', '.yarn', 'dist', 'build', 'coverage']);
+const MAX_LINE = 1000; // longer lines are minified code
 const ISSUE_URL = /https?:\/\/github\.com\/([\w.-]+)\/([\w.-]+)\/(?:issues|pull)\/(\d+)/g;
 // The [^:] guard keeps the "//" of "https://" from counting as a comment.
 const COMMENT_START = /(?:^|[^:])\/\/|\/\*|<!--|(?:^|\s)#/;
@@ -15,6 +16,7 @@ export function findLinks(text, file) {
   const links = [];
   let blockEnd = null;
   text.split(/\r?\n/).forEach((line, index) => {
+    if (line.length > MAX_LINE) return;
     if (!line.includes('unworkaround-ignore')) {
       for (const match of line.matchAll(ISSUE_URL)) {
         if (blockEnd || COMMENT_START.test(line.slice(0, match.index))) {

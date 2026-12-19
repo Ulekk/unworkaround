@@ -91,35 +91,61 @@ async function checkPackage(api, link, pkg, commit) {
 }
 
 /** Work out what can be done about one linked issue. */
-export async function resolveLink(api, link, packages) {
+export async function resolveLink(api, link, findPackages) {
   const issue = await api.github(`/repos/${link.owner}/${link.repo}/issues/${link.number}`);
   if (!issue) return { status: 'unknown', reason: 'issue not found or private' };
   if (issue.state === 'open') return { status: 'open' };
 
+  // GitHub redirects renamed repositories, so the link may use an old name.
+  const [owner, repo] = issue.repository_url?.split('/').slice(-2) ?? [link.owner, link.repo];
+  const oldName = `${link.owner}/${link.repo}`;
+  link = { ...link, owner, repo };
+
+  const closedWithoutFix = issue.pull_request
+    ? !issue.pull_request.merged_at
+    : ['not_planned', 'duplicate'].includes(issue.state_reason);
+  if (closedWithoutFix) return { status: 'wontfix' };
+
+  let packages = findPackages(link.file, oldName);
+  if (!packages.length) packages = findPackages(link.file, `${owner}/${repo}`);
+  if (!packages.length) return { status: 'unknown', reason: 'closed, but no installed package comes from this repo' };
+
   let commit;
   if (issue.pull_request) {
-    if (!issue.pull_request.merged_at) return { status: 'wontfix' };
     commit = (await api.github(`/repos/${link.owner}/${link.repo}/pulls/${link.number}`))?.merge_commit_sha;
   } else {
-    if (issue.state_reason === 'not_planned' || issue.state_reason === 'duplicate') return { status: 'wontfix' };
     commit = await findFixCommit(api, link);
   }
   if (!commit) return { status: 'unknown', reason: 'closed, but no linked fix was found' };
-  if (!packages?.length) return { status: 'unknown', reason: 'fixed, but no installed package comes from this repo' };
 
   const results = [];
   for (const pkg of packages) results.push(await checkPackage(api, link, pkg, commit));
   // Report the least ready package: a workaround can go only when all of them have the fix.
   const order = ['unknown', 'unreleased', 'upgrade', 'removable'];
-  return results.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))[0];
+  const result = results.sort((a, b) => order.indexOf(a.status) - order.indexOf(b.status))[0];
+  if (!issue.pull_request) return result;
+  // A linked pull request may be the fix, but also the change that caused the problem.
+  return { ...result, pull: true, status: result.status === 'removable' ? 'included' : result.status };
 }
 
-export async function resolveAll(api, links, byRepo) {
+/** Does the link point to the scanned project itself, possibly under an older name? */
+async function isOwn(api, link, own) {
+  const name = `${link.owner}/${link.repo}`.toLowerCase();
+  if (own.has(name)) return true;
+  for (const repo of own) {
+    if (repo.split('/')[1] !== link.repo.toLowerCase()) continue;
+    const [mine, theirs] = [await api.github(`/repos/${repo}`), await api.github(`/repos/${name}`)];
+    if (mine && mine.id === theirs?.id) return true;
+  }
+  return false;
+}
+
+export async function resolveAll(api, links, findPackages, own = new Set()) {
   const results = [];
   for (const link of links) {
-    const packages = byRepo.get(`${link.owner}/${link.repo}`.toLowerCase());
     try {
-      results.push({ ...link, ...(await resolveLink(api, link, packages)) });
+      if (await isOwn(api, link, own)) continue;
+      results.push({ ...link, ...(await resolveLink(api, link, findPackages)) });
     } catch (error) {
       if (!(error instanceof ApiError)) throw error;
       results.push({ ...link, status: 'error', reason: error.message });

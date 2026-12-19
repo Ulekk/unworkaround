@@ -1,5 +1,6 @@
+import { execFileSync } from 'node:child_process';
 import { readdirSync, readFileSync } from 'node:fs';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 
 function readJson(path) {
   try {
@@ -26,8 +27,8 @@ export function githubRepo(repository) {
   return match ? `${match[1]}/${match[2].replace(/\.git$/, '')}`.toLowerCase() : null;
 }
 
-/** Map "owner/repo" to the installed packages that come from it. */
-export function installedPackages(root) {
+/** Map "owner/repo" to the packages in this folder's node_modules that come from it. */
+function installedPackages(root) {
   const manifest = readJson(join(root, 'package.json')) ?? {};
   const direct = new Set(
     ['dependencies', 'devDependencies', 'optionalDependencies', 'peerDependencies'].flatMap((key) =>
@@ -53,4 +54,34 @@ export function installedPackages(root) {
     if (chosen.length) byRepo.set(repo, chosen);
   }
   return byRepo;
+}
+
+/**
+ * Look up the packages a file would use from a repo. Searches from the file's folder up to the
+ * root, as Node.js does, so monorepo packages with their own node_modules work.
+ */
+export function packageFinder(root) {
+  const cache = new Map();
+  return (file, repo) => {
+    let dir = file;
+    do {
+      dir = dirname(dir);
+      if (!cache.has(dir)) cache.set(dir, installedPackages(join(root, dir)));
+      const packages = cache.get(dir).get(repo.toLowerCase());
+      if (packages) return packages;
+    } while (dir !== '.');
+    return [];
+  };
+}
+
+/** The GitHub names of the scanned project itself. */
+export function ownRepos(root) {
+  const repos = [githubRepo(readJson(join(root, 'package.json'))?.repository)];
+  try {
+    const options = { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] };
+    repos.push(githubRepo(execFileSync('git', ['remote', 'get-url', 'origin'], options).trim()));
+  } catch {
+    // not a git repository, or no remote
+  }
+  return new Set(repos.filter(Boolean));
 }

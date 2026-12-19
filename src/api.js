@@ -3,6 +3,7 @@ export class ApiError extends Error {}
 /** Small read-only client for GitHub and the npm registry. Responses are cached for one run. */
 export function createApi({ token, fetch = globalThis.fetch } = {}) {
   const cache = new Map();
+  let rateLimited = null;
 
   function cached(url, load) {
     if (!cache.has(url)) cache.set(url, load());
@@ -20,14 +21,16 @@ export function createApi({ token, fetch = globalThis.fetch } = {}) {
     if ([404, 410, 422].includes(response.status)) return null;
     if (response.status === 401) throw new ApiError('GitHub rejected GITHUB_TOKEN.');
     if (response.status === 429 || response.headers.get('x-ratelimit-remaining') === '0') {
-      throw new ApiError(
+      rateLimited = new ApiError(
         token ? 'Rate limit reached. Try again later.' : 'GitHub rate limit reached. Set GITHUB_TOKEN to raise it.',
       );
+      throw rateLimited;
     }
     throw new ApiError(`${new URL(url).host} answered with HTTP ${response.status}.`);
   }
 
   function githubRequest(url) {
+    if (rateLimited) throw rateLimited;
     return request(url, {
       accept: 'application/vnd.github+json',
       'user-agent': 'unworkaround',

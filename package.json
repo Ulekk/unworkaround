@@ -1,6 +1,6 @@
 {
   "name": "unworkaround",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Find workarounds in your code that you can delete, because the upstream bug is fixed in the version you already have.",
   "type": "module",
   "bin": {

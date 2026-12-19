@@ -2,7 +2,7 @@ import { statSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { parseArgs, styleText } from 'node:util';
 import { createApi } from './api.js';
-import { installedPackages } from './packages.js';
+import { ownRepos, packageFinder } from './packages.js';
 import { resolveAll } from './resolve.js';
 import { scan } from './scan.js';
 
@@ -19,8 +19,9 @@ Set GITHUB_TOKEN to raise the GitHub rate limit.`;
 
 const VIEW = {
   removable: ['✔', 'green', (r) => `can be removed: ${r.package} ${r.installed} has the fix`],
-  upgrade: ['↑', 'yellow', (r) => `upgrade ${r.package} ${r.installed} → ${r.fixedIn}, then remove`],
-  unreleased: ['…', 'cyan', (r) => `fixed, but not in a newer stable ${r.package} release yet`],
+  included: ['✔', 'cyan', (r) => `check if still needed: ${r.package} ${r.installed} includes this pull request`],
+  upgrade: ['↑', 'yellow', (r) => `upgrade ${r.package} ${r.installed} → ${r.fixedIn}, then ${r.pull ? 'check if still needed' : 'remove'}`],
+  unreleased: ['…', 'cyan', (r) => `${r.pull ? 'merged' : 'fixed'}, but not in a newer stable ${r.package} release yet`],
   open: ['…', 'gray', () => 'issue still open'],
   wontfix: ['✖', 'gray', () => 'closed without a fix, keep the workaround'],
   unknown: ['?', 'gray', (r) => `check by hand: ${r.reason}`],
@@ -62,12 +63,12 @@ export async function main(argv) {
   }
 
   const api = createApi({ token: process.env.GITHUB_TOKEN });
-  const results = await resolveAll(api, scan(root), installedPackages(root));
+  const results = await resolveAll(api, scan(root), packageFinder(root), ownRepos(root));
 
   if (values.json) {
     console.log(JSON.stringify(results, null, 2));
   } else if (!results.length) {
-    console.log('No GitHub issue links found in comments.');
+    console.log('No links to issues in other GitHub projects found in comments.');
   } else {
     const color = process.stdout.isTTY && !process.env.NO_COLOR;
     console.log(format(results, color ? styleText : undefined));

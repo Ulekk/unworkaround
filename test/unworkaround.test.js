@@ -1,8 +1,11 @@
 import assert from 'node:assert/strict';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { dirname, join } from 'node:path';
 import { test } from 'node:test';
 import { createApi } from '../src/api.js';
 import { format } from '../src/cli.js';
-import { githubRepo } from '../src/packages.js';
+import { githubRepo, ownRepos, packageFinder } from '../src/packages.js';
 import { closesIssue, compareVersions, resolveAll, resolveLink } from '../src/resolve.js';
 import { findLinks } from '../src/scan.js';
 
@@ -59,7 +62,7 @@ function fakeApi({ issue, events, fixedVersions = [], versions = ['1.0.0', '1.1.
     npm: async (name) => ({ name, versions: Object.fromEntries(versions.map((version) => [version, {}])) }),
   };
 }
-const packages = [{ name: 'r', version: '1.0.0' }];
+const packages = () => [{ name: 'r', version: '1.0.0' }];
 
 test('removable when the installed version has the fix', async () => {
   const result = await resolveLink(fakeApi({ fixedVersions: ['1.0.0'] }), link, packages);
@@ -97,7 +100,7 @@ test('finds the fix through a merged PR, but not through a mere mention', async 
 });
 
 test('every package from the repo must have the fix', async () => {
-  const two = [{ name: 'a', version: '2.0.0' }, { name: 'b', version: '1.0.0' }];
+  const two = () => [{ name: 'a', version: '2.0.0' }, { name: 'b', version: '1.0.0' }];
   const result = await resolveLink(fakeApi({ fixedVersions: ['2.0.0'] }), link, two);
   assert.equal(result.status, 'upgrade');
   assert.equal(result.package, 'b');
@@ -105,8 +108,10 @@ test('every package from the repo must have the fix', async () => {
 
 test('rate limit is reported as an error, not as a result', async () => {
   const headers = { 'x-ratelimit-remaining': '0' };
-  const api = createApi({ fetch: async () => new Response('', { status: 403, headers }) });
-  const results = await resolveAll(api, [link], new Map());
+  let calls = 0;
+  const fetch = async () => (calls++, new Response('', { status: 403, headers }));
+  const results = await resolveAll(createApi({ fetch }), [link, { ...link, number: 2 }], () => []);
+  assert.equal(calls, 1, 'stops asking once the limit is reached');
   assert.equal(results[0].status, 'error');
   assert.match(format(results), /GITHUB_TOKEN/);
 });
@@ -121,4 +126,50 @@ test('the token is sent to GitHub but never to npm', async () => {
   await api.github('/x');
   await api.npm('x');
   assert.deepEqual(sent, { 'api.github.com': 'Bearer secret', 'registry.npmjs.org': undefined });
+});
+
+test('skips minified lines', () => {
+  assert.deepEqual(lines(`/* ${'x'.repeat(2000)} ${URL_1} */`), []);
+});
+
+test('looks for packages from the file folder upwards', (t) => {
+  const root = mkdtempSync(join(tmpdir(), 'unworkaround-'));
+  t.after(() => rmSync(root, { recursive: true }));
+  const write = (path, value) => {
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), JSON.stringify(value));
+  };
+  write('package.json', { repository: 'me/project' });
+  write('node_modules/r/package.json', { name: 'r', version: '1.0.0', repository: 'o/r' });
+  write('packages/a/node_modules/r/package.json', { name: 'r', version: '2.0.0', repository: 'o/r' });
+  const find = packageFinder(root);
+  assert.equal(find('packages/a/src/x.js', 'O/R')[0].version, '2.0.0');
+  assert.equal(find('packages/b/src/x.js', 'o/r')[0].version, '1.0.0');
+  assert.deepEqual(find('x.js', 'o/other'), []);
+  assert.ok(ownRepos(root).has('me/project'));
+});
+
+test('leaves out links to the project itself, also after a rename', async () => {
+  const api = { github: async (path) => (path.startsWith('/repos/new/r') || path === '/repos/o/r' ? { id: 5 } : null) };
+  assert.deepEqual(await resolveAll(api, [link], packages, new Set(['o/r'])), []);
+  assert.deepEqual(await resolveAll(api, [link], packages, new Set(['new/r'])), []);
+});
+
+test('matches packages through the new name of a renamed repo', async () => {
+  const issue = { state: 'closed', state_reason: 'completed', repository_url: 'https://api.github.com/repos/new/r' };
+  const events = [
+    { event: 'closed', commit_id: 'abc', commit_url: 'https://api.github.com/repos/new/r/commits/abc' },
+  ];
+  const find = (_file, repo) => (repo === 'new/r' ? packages() : []);
+  const result = await resolveLink(fakeApi({ issue, events, fixedVersions: ['1.0.0'] }), link, find);
+  assert.equal(result.status, 'removable');
+});
+
+test('a linked pull request only suggests a check', async () => {
+  const issue = { state: 'closed', pull_request: { merged_at: '2024-01-01' } };
+  const api = fakeApi({ issue, fixedVersions: ['1.0.0'] });
+  const github = async (path) => (path.endsWith('/pulls/1') ? { merge_commit_sha: 'abc' } : api.github(path));
+  const result = await resolveLink({ ...api, github }, link, packages);
+  assert.equal(result.status, 'included');
+  assert.match(format([{ ...link, ...result }]), /check if still needed/);
 });

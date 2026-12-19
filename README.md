@@ -35,7 +35,7 @@ Exit code 2 means that something went wrong, for example a rate limit.
 
 GitHub allows only 60 requests per hour without a token. For anything but a small project, set `GITHUB_TOKEN`. A token with no extra permissions is enough for public repositories.
 
-To skip a link, put `unworkaround-ignore` on the same line.
+Links to the project's own issues are left out. To skip any other link, put `unworkaround-ignore` on the same line.
 
 ## How it works
 
@@ -50,9 +50,10 @@ When a step has no clear answer, it says "check by hand" instead of guessing.
 
 - Supports npm packages and GitHub issues only.
 - Any issue link in a comment is checked, even if the comment is not about a workaround.
+- A linked pull request may be the fix or the cause of the problem, so for those the tool only suggests a check. `--check` ignores them.
 - Issues closed by hand, without a linked commit or pull request, need a manual check.
 - Fixes cherry-picked to an older release line have a different commit, so they may be missed.
-- Only top-level packages in `node_modules` are checked, not nested copies.
+- Only packages you can import directly from `node_modules` are checked, not nested copies.
 - "Has the fix" means the release contains the fixing commit. Run your tests after removing a workaround.
 
 ## Privacy
