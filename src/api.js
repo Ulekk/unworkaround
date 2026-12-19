@@ -10,10 +10,14 @@ export function createApi({ token, fetch = globalThis.fetch } = {}) {
     return cache.get(url);
   }
 
-  async function request(url, headers) {
+  async function request(url, headers, body) {
     let response;
     try {
-      response = await fetch(url, { headers, signal: AbortSignal.timeout(30_000) });
+      response = await fetch(url, {
+        headers,
+        signal: AbortSignal.timeout(30_000),
+        ...(body && { method: 'POST', body: JSON.stringify(body) }),
+      });
     } catch (error) {
       throw new ApiError(`Cannot reach ${new URL(url).host}: ${error.message}`);
     }
@@ -29,13 +33,14 @@ export function createApi({ token, fetch = globalThis.fetch } = {}) {
     throw new ApiError(`${new URL(url).host} answered with HTTP ${response.status}.`);
   }
 
-  function githubRequest(url) {
+  function githubRequest(url, body) {
     if (rateLimited) throw rateLimited;
-    return request(url, {
+    const headers = {
       accept: 'application/vnd.github+json',
       'user-agent': 'unworkaround',
       ...(token && { authorization: `Bearer ${token}` }),
-    });
+    };
+    return request(url, headers, body);
   }
 
   return {
@@ -57,6 +62,20 @@ export function createApi({ token, fetch = globalThis.fetch } = {}) {
           url = response.headers.get('link')?.match(/<([^>]+)>;\s*rel="next"/)?.[1];
         }
         return items;
+      });
+    },
+
+    /** GitHub allows GraphQL only with a token. Returns null without one, or when the query fails. */
+    graphql(query, variables) {
+      if (!token) return null;
+      return cached(`graphql:${JSON.stringify([query, variables])}`, async () => {
+        const response = await githubRequest('https://api.github.com/graphql', { query, variables });
+        const result = await response?.json();
+        if (result?.errors?.some((error) => error.type === 'RATE_LIMITED')) {
+          rateLimited = new ApiError('Rate limit reached. Try again later.');
+          throw rateLimited;
+        }
+        return result?.errors ? null : (result?.data ?? null);
       });
     },
 

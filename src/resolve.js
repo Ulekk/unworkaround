@@ -15,8 +15,50 @@ export function closesIssue(text, { owner, repo, number }) {
   return new RegExp(`\\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\\s+${target}`, 'i').test(text ?? '');
 }
 
+const CLOSER_QUERY = `query($owner: String!, $repo: String!, $number: Int!) {
+  repository(owner: $owner, name: $repo) {
+    issue(number: $number) {
+      timelineItems(last: 1, itemTypes: CLOSED_EVENT) {
+        nodes {
+          ... on ClosedEvent {
+            closer {
+              ... on Commit { oid repository { nameWithOwner } }
+              ... on PullRequest { mergeCommit { oid } repository { nameWithOwner } }
+            }
+          }
+        }
+      }
+      closedByPullRequestsReferences(last: 20, includeClosedPrs: true) {
+        nodes { mergedAt mergeCommit { oid } repository { nameWithOwner } }
+      }
+    }
+  }
+}`;
+
 /** Find the commit that fixed an issue. Returns null rather than guessing. */
 async function findFixCommit(api, link) {
+  // Some tokens make the REST timeline leave out linked pull requests without any error,
+  // so GraphQL comes first. It needs a token, which is why REST is still there.
+  const data = await api.graphql(CLOSER_QUERY, { owner: link.owner, repo: link.repo, number: link.number });
+  const issue = data?.repository?.issue;
+  return issue ? commitFromGraphql(issue, link) : commitFromTimeline(api, link);
+}
+
+function commitFromGraphql(issue, link) {
+  const sameRepo = (item) =>
+    item?.repository?.nameWithOwner.toLowerCase() === `${link.owner}/${link.repo}`.toLowerCase();
+  const closer = issue.timelineItems.nodes[0]?.closer;
+  if (sameRepo(closer)) {
+    const commit = closer.oid ?? closer.mergeCommit?.oid;
+    if (commit) return commit;
+  }
+  const pulls = issue.closedByPullRequestsReferences.nodes
+    .filter((pull) => pull.mergeCommit && sameRepo(pull))
+    .sort((a, b) => a.mergedAt.localeCompare(b.mergedAt));
+  return pulls.at(-1)?.mergeCommit.oid ?? null;
+}
+
+async function commitFromTimeline(api, link) {
   const base = `/repos/${link.owner}/${link.repo}`;
   const events = await api.githubPages(`${base}/issues/${link.number}/timeline?per_page=100`);
 

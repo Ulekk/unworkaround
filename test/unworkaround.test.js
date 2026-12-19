@@ -48,7 +48,7 @@ test('only accepts closing keywords for the same issue', () => {
 });
 
 /** Fake GitHub and npm: the fix is in every version listed in fixedVersions. */
-function fakeApi({ issue, events, fixedVersions = [], versions = ['1.0.0', '1.1.0', '1.2.0', '2.0.0'] }) {
+function fakeApi({ issue, events, graphql, fixedVersions = [], versions = ['1.0.0', '1.1.0', '1.2.0', '2.0.0'] }) {
   const close = { event: 'closed', commit_id: 'abc', commit_url: 'https://api.github.com/repos/o/r/commits/abc' };
   return {
     async github(path) {
@@ -58,6 +58,7 @@ function fakeApi({ issue, events, fixedVersions = [], versions = ['1.0.0', '1.1.
       if (path.endsWith('/pulls/7')) return { merge_commit_sha: 'abc' };
       return null;
     },
+    graphql: async () => graphql ?? null,
     githubPages: async () => events ?? [close],
     npm: async (name) => ({ name, versions: Object.fromEntries(versions.map((version) => [version, {}])) }),
   };
@@ -172,4 +173,27 @@ test('a linked pull request only suggests a check', async () => {
   const result = await resolveLink({ ...api, github }, link, packages);
   assert.equal(result.status, 'included');
   assert.match(format([{ ...link, ...result }]), /check if still needed/);
+});
+
+test('GraphQL finds the fix when the REST timeline hides it', async () => {
+  const repository = { nameWithOwner: 'o/r' };
+  const run = (closer, pulls = []) => {
+    const issue = { timelineItems: { nodes: [{ closer }] }, closedByPullRequestsReferences: { nodes: pulls } };
+    const api = fakeApi({ events: [], graphql: { repository: { issue } }, fixedVersions: ['1.0.0'] });
+    return resolveLink(api, link, packages);
+  };
+  const pull = { mergedAt: '2024-01-01', mergeCommit: { oid: 'abc' }, repository };
+  assert.equal((await run({ oid: 'abc', repository })).status, 'removable');
+  assert.equal((await run(pull)).status, 'removable');
+  assert.equal((await run(null, [pull])).status, 'removable');
+  assert.equal((await run(null, [{ mergedAt: null, mergeCommit: null, repository }])).status, 'unknown');
+  assert.equal((await run({ oid: 'abc', repository: { nameWithOwner: 'x/fork' } })).status, 'unknown');
+});
+
+test('GraphQL is used only with a token and falls back on errors', async () => {
+  const fetch = async () => new Response(JSON.stringify({ errors: [{ type: 'FORBIDDEN' }] }));
+  assert.equal(await createApi({ fetch: () => assert.fail('no request expected') }).graphql('q', {}), null);
+  assert.equal(await createApi({ token: 't', fetch }).graphql('q', {}), null);
+  const limited = async () => new Response(JSON.stringify({ errors: [{ type: 'RATE_LIMITED' }] }));
+  await assert.rejects(createApi({ token: 't', fetch: limited }).graphql('q', {}), /Rate limit/);
 });
